@@ -24,6 +24,17 @@ import {
   Stack,
   Avatar,
   Paper,
+  Autocomplete,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Switch,
+  FormControlLabel,
+  CircularProgress,
+  InputAdornment,
 } from '@mui/material';
 import {
   DataGrid,
@@ -44,6 +55,12 @@ import {
   Receipt,
   Phone,
   LocationOn,
+  Add,
+  Delete,
+  ShoppingCart,
+  WhatsApp,
+  Send,
+  AddCircleOutline,
 } from '@mui/icons-material';
 import { adminQueries, getSupabaseClient } from '@/lib/supabase-browser';
 import { Order } from '@/types';
@@ -55,6 +72,40 @@ interface OrderStats {
   deliveredOrders: number;
   cancelledOrders: number;
   totalRevenue: number;
+}
+
+interface Seller {
+  id: string;
+  phone_number: string;
+  business_name: string;
+  display_name: string;
+  role: string;
+  seller_type?: string;
+}
+
+interface Retailer {
+  id: string;
+  phone_number: string;
+  business_details: any;
+  role: string;
+}
+
+interface Product {
+  id: string;
+  name: string;
+  price: number;
+  stock_available: number;
+  unit: string;
+  category: string;
+  brand: string;
+}
+
+interface OrderItem {
+  product_id: string | null;
+  product_name: string;
+  quantity: number;
+  price: number;
+  is_custom: boolean;
 }
 
 export default function OrdersPage() {
@@ -73,26 +124,39 @@ export default function OrdersPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
-  
+
+  // Place Order state
+  const [placeOrderOpen, setPlaceOrderOpen] = useState(false);
+  const [sellers, setSellers] = useState<Seller[]>([]);
+  const [retailers, setRetailers] = useState<Retailer[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [selectedSeller, setSelectedSeller] = useState<Seller | null>(null);
+  const [selectedRetailer, setSelectedRetailer] = useState<Retailer | null>(null);
+  const [orderItems, setOrderItems] = useState<OrderItem[]>([]);
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [orderNotes, setOrderNotes] = useState('');
+  const [sendWhatsApp, setSendWhatsApp] = useState(true);
+  const [loadingSellers, setLoadingSellers] = useState(false);
+  const [loadingProducts, setLoadingProducts] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [customItemDialog, setCustomItemDialog] = useState(false);
+  const [customItem, setCustomItem] = useState({ product_name: '', quantity: 1, price: 0 });
+  const [productSearch, setProductSearch] = useState('');
 
   useEffect(() => {
     loadOrders();
     loadStats();
   }, [page, pageSize, searchTerm, filterStatus]);
 
-
-
   const loadOrders = async () => {
     try {
       setLoading(true);
-      
       const result = await adminQueries.getOrders({
-        page: page + 1, // Convert from 0-based to 1-based pagination
+        page: page + 1,
         limit: pageSize,
         search: searchTerm,
         status: filterStatus === 'all' ? undefined : filterStatus,
       });
-      
       if (result && result.orders) {
         setOrders(result.orders);
       } else {
@@ -108,9 +172,7 @@ export default function OrdersPage() {
 
   const loadStats = async () => {
     try {
-      console.log('Loading analytics...');
       const analytics = await adminQueries.getAnalytics();
-      console.log('Analytics result:', analytics);
       if (analytics) {
         setStats({
           totalOrders: analytics.totalOrders || 0,
@@ -119,35 +181,9 @@ export default function OrdersPage() {
           cancelledOrders: analytics.cancelledOrders || 0,
           totalRevenue: analytics.totalRevenue || 0,
         });
-        console.log('Stats set successfully:', {
-          totalOrders: analytics.totalOrders || 0,
-          pendingOrders: analytics.pendingOrders || 0,
-          deliveredOrders: analytics.deliveredOrders || 0,
-          cancelledOrders: analytics.cancelledOrders || 0,
-          totalRevenue: analytics.totalRevenue || 0,
-        });
-      } else {
-        console.warn('Analytics returned null or undefined');
-        // Set default values if analytics is null
-        setStats({
-          totalOrders: 0,
-          pendingOrders: 0,
-          deliveredOrders: 0,
-          cancelledOrders: 0,
-          totalRevenue: 0,
-        });
       }
     } catch (error) {
       console.error('Error loading stats:', error);
-      toast.error(`Failed to load order statistics: ${error instanceof Error ? error.message : 'Unknown error'}`);
-      // Set default values on error
-      setStats({
-        totalOrders: 0,
-        pendingOrders: 0,
-        deliveredOrders: 0,
-        cancelledOrders: 0,
-        totalRevenue: 0,
-      });
     }
   };
 
@@ -160,6 +196,25 @@ export default function OrdersPage() {
     } catch (error: any) {
       console.error('Error updating order status:', error);
       toast.error(error.message || 'Failed to update order status');
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    if (!confirm('Are you sure you want to delete this order? This action cannot be undone.')) {
+      return;
+    }
+    try {
+      const response = await fetch(`/api/admin/orders?orderId=${orderId}`, {
+        method: 'DELETE',
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to delete order');
+      toast.success('Order deleted successfully');
+      loadOrders();
+      loadStats();
+    } catch (error: any) {
+      console.error('Error deleting order:', error);
+      toast.error(error.message || 'Failed to delete order');
     }
   };
 
@@ -201,6 +256,220 @@ export default function OrdersPage() {
     }
   };
 
+  // ===== Place Order Functions =====
+
+  const openPlaceOrder = async () => {
+    setPlaceOrderOpen(true);
+    loadSellers();
+    loadRetailers();
+  };
+
+  const closePlaceOrder = () => {
+    setPlaceOrderOpen(false);
+    setSelectedSeller(null);
+    setSelectedRetailer(null);
+    setOrderItems([]);
+    setDeliveryAddress('');
+    setOrderNotes('');
+    setProducts([]);
+    setProductSearch('');
+  };
+
+  const loadSellers = async () => {
+    try {
+      setLoadingSellers(true);
+      const response = await fetch('/api/admin/sellers');
+      if (!response.ok) throw new Error('Failed to fetch sellers');
+      const result = await response.json();
+      const data = result.data || result;
+      setSellers(Array.isArray(data) ? data : []);
+    } catch (err) {
+      toast.error('Failed to load sellers');
+    } finally {
+      setLoadingSellers(false);
+    }
+  };
+
+  const loadRetailers = async () => {
+    try {
+      const response = await fetch('/api/admin/users?role=retailer');
+      if (!response.ok) throw new Error('Failed to fetch retailers');
+      const result = await response.json();
+      const data = result.data || result;
+      setRetailers(Array.isArray(data) ? data : []);
+    } catch (err) {
+      toast.error('Failed to load retailers');
+    }
+  };
+
+  const loadProducts = async (sellerId: string) => {
+    try {
+      setLoadingProducts(true);
+      const response = await fetch(`/api/admin/products?seller_id=${sellerId}&limit=500`);
+      if (!response.ok) throw new Error('Failed to fetch products');
+      const result = await response.json();
+      const data = result.data || result.products || result;
+      setProducts(Array.isArray(data) ? data : []);
+    } catch (err) {
+      toast.error('Failed to load products');
+      setProducts([]);
+    } finally {
+      setLoadingProducts(false);
+    }
+  };
+
+  const handleSellerChange = (seller: Seller | null) => {
+    setSelectedSeller(seller);
+    setOrderItems([]);
+    setProducts([]);
+    if (seller) {
+      loadProducts(seller.id);
+    }
+  };
+
+  const handleRetailerChange = (retailer: Retailer | null) => {
+    setSelectedRetailer(retailer);
+    if (retailer) {
+      const bd = typeof retailer.business_details === 'string'
+        ? JSON.parse(retailer.business_details || '{}')
+        : retailer.business_details || {};
+      const address = bd.address || bd.shop_address || bd.delivery_address || '';
+      if (address) {
+        setDeliveryAddress(address);
+      }
+    }
+  };
+
+  const addProductToOrder = (product: Product) => {
+    const existing = orderItems.find(item => item.product_id === product.id);
+    if (existing) {
+      setOrderItems(orderItems.map(item =>
+        item.product_id === product.id
+          ? { ...item, quantity: item.quantity + 1 }
+          : item
+      ));
+    } else {
+      setOrderItems([...orderItems, {
+        product_id: product.id,
+        product_name: product.name,
+        quantity: 1,
+        price: product.price,
+        is_custom: false,
+      }]);
+    }
+  };
+
+  const addCustomItemToOrder = () => {
+    if (!customItem.product_name || customItem.price <= 0 || customItem.quantity <= 0) {
+      toast.error('Please fill all fields for custom item');
+      return;
+    }
+    setOrderItems([...orderItems, {
+      product_id: null,
+      product_name: customItem.product_name,
+      quantity: customItem.quantity,
+      price: customItem.price,
+      is_custom: true,
+    }]);
+    setCustomItem({ product_name: '', quantity: 1, price: 0 });
+    setCustomItemDialog(false);
+    toast.success('Custom item added');
+  };
+
+  const updateItemQuantity = (index: number, quantity: number) => {
+    if (quantity <= 0) {
+      setOrderItems(orderItems.filter((_, i) => i !== index));
+      return;
+    }
+    setOrderItems(orderItems.map((item, i) => i === index ? { ...item, quantity } : item));
+  };
+
+  const updateItemPrice = (index: number, price: number) => {
+    setOrderItems(orderItems.map((item, i) => i === index ? { ...item, price } : item));
+  };
+
+  const removeItem = (index: number) => {
+    setOrderItems(orderItems.filter((_, i) => i !== index));
+  };
+
+  const orderTotal = orderItems.reduce((sum, item) => sum + item.quantity * item.price, 0);
+
+  const handleSubmitOrder = async () => {
+    if (!selectedRetailer) {
+      toast.error('Please select a retailer');
+      return;
+    }
+    if (!selectedSeller) {
+      toast.error('Please select a seller');
+      return;
+    }
+    if (orderItems.length === 0) {
+      toast.error('Please add at least one item');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await fetch('/api/admin/orders/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          retailer_id: selectedRetailer.id,
+          seller_id: selectedSeller.id,
+          items: orderItems,
+          delivery_address: deliveryAddress,
+          notes: orderNotes,
+          send_whatsapp: sendWhatsApp,
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to create order');
+
+      toast.success('Order created successfully!');
+      if (result.whatsapp?.sent) {
+        toast.success('WhatsApp notification sent to seller');
+      } else if (result.whatsapp?.error) {
+        toast.error(`WhatsApp failed: ${result.whatsapp.error}`);
+      }
+
+      closePlaceOrder();
+      loadOrders();
+      loadStats();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to create order');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const getRetailerLabel = (retailer: Retailer) => {
+    const bd = typeof retailer.business_details === 'string'
+      ? JSON.parse(retailer.business_details || '{}')
+      : retailer.business_details || {};
+    const name = bd.shopName || bd.business_name || bd.ownerName || '';
+    return name ? `${name} (${retailer.phone_number})` : retailer.phone_number || 'Unknown';
+  };
+
+  const getSellerLabel = (seller: Seller) => {
+    const name = seller.display_name || seller.business_name || '';
+    return name ? `${name} (${seller.phone_number})` : seller.phone_number || 'Unknown';
+  };
+
+  const filteredProducts = productSearch.trim()
+    ? products.filter(p => {
+        const search = productSearch.toLowerCase().trim();
+        return (
+          (p.name || '').toLowerCase().includes(search) ||
+          (p.brand || '').toLowerCase().includes(search) ||
+          (p.category || '').toLowerCase().includes(search) ||
+          ((p as any).description || '').toLowerCase().includes(search)
+        );
+      })
+    : products;
+
+  // ===== DataGrid Columns =====
+
   const columns: GridColDef[] = [
     {
       field: 'id',
@@ -223,18 +492,16 @@ export default function OrdersPage() {
       flex: 0.6,
       hideable: true,
       valueGetter: (params: any) => {
-        // Prioritize shopName as requested
-        return params.row.retailer?.shopName || 
-               params.row.retailer?.phone || 
-               params.row.retailer_id || 
+        return params.row.retailer?.shopName ||
+               params.row.retailer?.phone ||
+               params.row.retailer_id ||
                'N/A';
       },
       renderCell: (params: GridRenderCellParams) => {
         const retailer = params.row.retailer;
-        // Use shopName as primary display (as requested)
-        const displayName = retailer?.shopName || 
-                           retailer?.phone || 
-                           params.row.retailer_id?.slice(-8) || 
+        const displayName = retailer?.shopName ||
+                           retailer?.phone ||
+                           params.row.retailer_id?.slice(-8) ||
                            'N/A';
         return (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -264,20 +531,18 @@ export default function OrdersPage() {
       hideable: true,
       valueGetter: (params: any) => {
         const seller = params.row.seller;
-        // Try multiple fallbacks for seller name
-        return seller?.business_name || 
-               seller?.owner_name || 
+        return seller?.business_name ||
+               seller?.owner_name ||
                seller?.phone ||
-               params.row.seller_id?.slice(-8) || 
+               params.row.seller_id?.slice(-8) ||
                'N/A';
       },
       renderCell: (params: GridRenderCellParams) => {
         const seller = params.row.seller;
-        // Try multiple fallbacks for seller name
-        const displayName = seller?.business_name || 
-                           seller?.owner_name || 
+        const displayName = seller?.business_name ||
+                           seller?.owner_name ||
                            seller?.phone ||
-                           params.row.seller_id?.slice(-8) || 
+                           params.row.seller_id?.slice(-8) ||
                            'N/A';
         return (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -342,8 +607,8 @@ export default function OrdersPage() {
     {
       field: 'actions',
       headerName: 'Actions',
-      width: 120,
-      minWidth: 100,
+      width: 150,
+      minWidth: 130,
       flex: 0,
       sortable: false,
       filterable: false,
@@ -361,11 +626,17 @@ export default function OrdersPage() {
           <IconButton
             size="small"
             onClick={() => {
-              // Handle edit order
               toast('Edit order functionality coming soon');
             }}
           >
             <Edit />
+          </IconButton>
+          <IconButton
+            size="small"
+            color="error"
+            onClick={() => handleDeleteOrder(params.row.id)}
+          >
+            <Delete />
           </IconButton>
         </Box>
       ),
@@ -374,11 +645,19 @@ export default function OrdersPage() {
 
   return (
     <Box sx={{ p: { xs: 2, sm: 3 } }}>
-      <Typography variant="h4" gutterBottom>
-        Order Management
-      </Typography>
-
-
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+        <Typography variant="h4">
+          Order Management
+        </Typography>
+        <Button
+          variant="contained"
+          startIcon={<ShoppingCart />}
+          onClick={openPlaceOrder}
+          sx={{ fontWeight: 'bold' }}
+        >
+          Place Order
+        </Button>
+      </Box>
 
       {/* Stats Cards */}
       <Grid container spacing={3} sx={{ mb: 3 }}>
@@ -490,7 +769,6 @@ export default function OrdersPage() {
                 variant="contained"
                 startIcon={<Receipt />}
                 onClick={() => {
-                  // Handle export orders
                   toast('Export functionality coming soon');
                 }}
               >
@@ -525,12 +803,11 @@ export default function OrdersPage() {
             initialState={{
               columns: {
                 columnVisibilityModel: {
-                  // Keep retailer and seller visible by default to show shop names
-                  created_at: false,  // Hide on mobile by default
+                  created_at: false,
                 },
               },
             }}
-            sx={{ 
+            sx={{
               height: { xs: 400, sm: 500, md: 600 },
               '& .MuiDataGrid-main': {
                 '& .MuiDataGrid-columnHeaders': {
@@ -573,7 +850,6 @@ export default function OrdersPage() {
         <DialogContent>
           {selectedOrder && (
             <Grid container spacing={3} sx={{ mt: 1 }}>
-              {/* Order Info */}
               <Grid item xs={12} md={6}>
                 <Paper sx={{ p: 2 }}>
                   <Typography variant="h6" gutterBottom>
@@ -600,17 +876,12 @@ export default function OrdersPage() {
                     </Box>
                     <Box>
                       <Typography variant="subtitle2">Payment Status</Typography>
-                      <Chip
-                        label={'pending'}
-                        color={'warning'}
-                        size="small"
-                      />
+                      <Chip label={'pending'} color={'warning'} size="small" />
                     </Box>
                   </Stack>
                 </Paper>
               </Grid>
 
-              {/* Retailer Info */}
               <Grid item xs={12} md={6}>
                 <Paper sx={{ p: 2 }}>
                   <Typography variant="h6" gutterBottom>
@@ -620,103 +891,33 @@ export default function OrdersPage() {
                     <Box>
                       <Typography variant="subtitle2">Business Name</Typography>
                       <Typography variant="body2">
-                        {selectedOrder.retailer?.shopName || 
-                         selectedOrder.retailer?.phone || 
+                        {selectedOrder.retailer?.shopName ||
+                         selectedOrder.retailer?.phone ||
                          'N/A'}
                       </Typography>
                     </Box>
-                    {selectedOrder.retailer?.owner_name && (
-                      <Box>
-                        <Typography variant="subtitle2">Owner Name</Typography>
-                        <Typography variant="body2">
-                          {selectedOrder.retailer.owner_name}
-                        </Typography>
-                      </Box>
-                    )}
                     <Box>
                       <Typography variant="subtitle2">Phone</Typography>
                       <Typography variant="body2">
                         <Phone sx={{ fontSize: 16, mr: 1 }} />
-                        {selectedOrder.retailer?.phone || 
-                         'N/A'}
+                        {selectedOrder.retailer?.phone || 'N/A'}
                       </Typography>
                     </Box>
-                    {selectedOrder.retailer?.address && (
-                      <Box>
-                        <Typography variant="subtitle2">Retailer Address</Typography>
-                        <Typography variant="body2">
-                          <LocationOn sx={{ fontSize: 16, mr: 1 }} />
-                          {typeof selectedOrder.retailer.address === 'string' 
-                            ? selectedOrder.retailer.address 
-                            : JSON.stringify(selectedOrder.retailer.address)}
-                        </Typography>
-                      </Box>
-                    )}
                     <Box>
                       <Typography variant="subtitle2">Delivery Address</Typography>
                       <Typography variant="body2">
                         <LocationOn sx={{ fontSize: 16, mr: 1 }} />
-                        {(() => {
-                          if (!selectedOrder.delivery_address) return 'N/A';
-                          
-                          // Check if delivery_address contains shopName (data issue from root app)
-                          // Sometimes delivery_address is set to "shopName, address" format
-                          const deliveryAddr = selectedOrder.delivery_address;
-                          const retailerShopName = selectedOrder.retailer?.shopName;
-                          
-                          // If delivery_address starts with or equals shopName, extract the address part
-                          if (typeof deliveryAddr === 'string' && retailerShopName) {
-                            // Check if delivery_address starts with shopName
-                            if (deliveryAddr.startsWith(retailerShopName)) {
-                              // Extract address part after shopName and comma
-                              const addressPart = deliveryAddr.substring(retailerShopName.length).trim();
-                              if (addressPart.startsWith(',')) {
-                                // Return the address part (after comma)
-                                const cleanAddress = addressPart.substring(1).trim();
-                                return cleanAddress || selectedOrder.retailer?.address || deliveryAddr;
-                              }
-                            }
-                            // If delivery_address is exactly the shopName (no address), show retailer address
-                            if (deliveryAddr === retailerShopName) {
-                              return selectedOrder.retailer?.address || 
-                                     selectedOrder.retailer?.shopName || 
-                                     'N/A';
-                            }
-                          }
-                          
-                          // Handle JSONB delivery_address
-                          if (typeof deliveryAddr === 'object' && deliveryAddr !== null && !Array.isArray(deliveryAddr)) {
-                            const addr = deliveryAddr as { address?: string; city?: string; state?: string; pincode?: string; landmark?: string };
-                            const parts = [];
-                            if (addr.address) parts.push(addr.address);
-                            if (addr.city) parts.push(addr.city);
-                            if (addr.state) parts.push(addr.state);
-                            if (addr.pincode) parts.push(addr.pincode);
-                            if (addr.landmark) parts.push(`Landmark: ${addr.landmark}`);
-                            return parts.length > 0 ? parts.join(', ') : JSON.stringify(addr);
-                          }
-                          
-                          // Handle string delivery_address
-                          return deliveryAddr;
-                        })()}
+                        {typeof selectedOrder.delivery_address === 'string'
+                          ? selectedOrder.delivery_address
+                          : typeof selectedOrder.delivery_address === 'object' && selectedOrder.delivery_address
+                            ? JSON.stringify(selectedOrder.delivery_address)
+                            : 'N/A'}
                       </Typography>
-                      {selectedOrder.delivery_contact_name && (
-                        <Typography variant="caption" color="text.secondary" display="block">
-                          Contact: {selectedOrder.delivery_contact_name}
-                          {selectedOrder.delivery_contact_phone && ` - ${selectedOrder.delivery_contact_phone}`}
-                        </Typography>
-                      )}
-                      {selectedOrder.delivery_instructions && (
-                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-                          Instructions: {selectedOrder.delivery_instructions}
-                        </Typography>
-                      )}
                     </Box>
                   </Stack>
                 </Paper>
               </Grid>
 
-              {/* Seller Info */}
               <Grid item xs={12} md={6}>
                 <Paper sx={{ p: 2 }}>
                   <Typography variant="h6" gutterBottom>
@@ -729,14 +930,6 @@ export default function OrdersPage() {
                         {selectedOrder.seller?.business_name || selectedOrder.seller?.owner_name || 'N/A'}
                       </Typography>
                     </Box>
-                    {selectedOrder.seller?.owner_name && (
-                      <Box>
-                        <Typography variant="subtitle2">Owner Name</Typography>
-                        <Typography variant="body2">
-                          {selectedOrder.seller.owner_name}
-                        </Typography>
-                      </Box>
-                    )}
                     <Box>
                       <Typography variant="subtitle2">Phone</Typography>
                       <Typography variant="body2">
@@ -744,92 +937,10 @@ export default function OrdersPage() {
                         {selectedOrder.seller?.phone || 'N/A'}
                       </Typography>
                     </Box>
-                    {selectedOrder.seller?.seller_type && (
-                      <Box>
-                        <Typography variant="subtitle2">Type</Typography>
-                        <Typography variant="body2">
-                          {selectedOrder.seller.seller_type}
-                        </Typography>
-                      </Box>
-                    )}
                   </Stack>
                 </Paper>
               </Grid>
 
-              {/* Delivery Partner Info */}
-              {selectedOrder.master_order?.delivery_batches && 
-               selectedOrder.master_order.delivery_batches.length > 0 && (
-                <Grid item xs={12} md={6}>
-                  <Paper sx={{ p: 2 }}>
-                    <Typography variant="h6" gutterBottom>
-                      Delivery Partner Information
-                    </Typography>
-                    <Stack spacing={1}>
-                      {selectedOrder.master_order.delivery_batches.map((batch: any, index: number) => (
-                        <Box key={batch.id || index} sx={{ mb: 2 }}>
-                          {batch.batch_number && (
-                            <Box>
-                              <Typography variant="subtitle2">Batch Number</Typography>
-                              <Typography variant="body2">
-                                {batch.batch_number}
-                              </Typography>
-                            </Box>
-                          )}
-                          {batch.delivery_partner_id && (
-                            <Box>
-                              <Typography variant="subtitle2">Partner ID</Typography>
-                              <Typography variant="body2" fontFamily="monospace">
-                                {batch.delivery_partner_id}
-                              </Typography>
-                            </Box>
-                          )}
-                          {batch.status && (
-                            <Box>
-                              <Typography variant="subtitle2">Status</Typography>
-                              <Chip
-                                label={batch.status}
-                                color={batch.status === 'delivered' ? 'success' : 
-                                       batch.status === 'in_transit' ? 'info' : 
-                                       batch.status === 'cancelled' ? 'error' : 'default'}
-                                size="small"
-                              />
-                            </Box>
-                          )}
-                          {batch.distance_km && (
-                            <Box>
-                              <Typography variant="subtitle2">Distance</Typography>
-                              <Typography variant="body2">
-                                {batch.distance_km} km
-                              </Typography>
-                            </Box>
-                          )}
-                          {batch.estimated_delivery_time && (
-                            <Box>
-                              <Typography variant="subtitle2">Estimated Delivery</Typography>
-                              <Typography variant="body2">
-                                {new Date(batch.estimated_delivery_time).toLocaleString()}
-                              </Typography>
-                            </Box>
-                          )}
-                          {batch.actual_delivery_time && (
-                            <Box>
-                              <Typography variant="subtitle2">Actual Delivery</Typography>
-                              <Typography variant="body2">
-                                {new Date(batch.actual_delivery_time).toLocaleString()}
-                              </Typography>
-                            </Box>
-                          )}
-                          {index < (selectedOrder.master_order?.delivery_batches?.length || 0) - 1 && (
-                            <Divider sx={{ my: 1 }} />
-                          )}
-                        </Box>
-                      ))}
-                    </Stack>
-                  </Paper>
-                </Grid>
-              )}
-
-              {/* Order Items */}
               <Grid item xs={12}>
                 <Paper sx={{ p: 2 }}>
                   <Typography variant="h6" gutterBottom>
@@ -851,16 +962,14 @@ export default function OrdersPage() {
                         >
                           <Box>
                             <Typography variant="body2" fontWeight="medium">
-                              {item.product_name || item.name || item.title || 'Product'}
+                              {item.product_name || item.name || 'Product'}
+                              {item.is_custom && (
+                                <Chip label="Custom" size="small" color="warning" sx={{ ml: 1 }} />
+                              )}
                             </Typography>
                             <Typography variant="caption" color="text.secondary">
                               Qty: {item.quantity || 1} × ₹{item.price || 0}
                             </Typography>
-                            {item.variant && (
-                              <Typography variant="caption" color="text.secondary" display="block">
-                                Variant: {item.variant}
-                              </Typography>
-                            )}
                           </Box>
                           <Typography variant="body2" fontWeight="medium">
                             ₹{((item.quantity || 1) * (item.price || 0)).toLocaleString()}
@@ -874,7 +983,6 @@ export default function OrdersPage() {
                 </Paper>
               </Grid>
 
-              {/* Status Update */}
               <Grid item xs={12}>
                 <Paper sx={{ p: 2 }}>
                   <Typography variant="h6" gutterBottom>
@@ -900,15 +1008,339 @@ export default function OrdersPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialogOpen(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Place Order Dialog */}
+      <Dialog
+        open={placeOrderOpen}
+        onClose={closePlaceOrder}
+        maxWidth="lg"
+        fullWidth
+        PaperProps={{ sx: { height: '90vh' } }}
+      >
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <ShoppingCart color="primary" />
+          Place Order on Behalf of Retailer
+        </DialogTitle>
+        <DialogContent dividers>
+          <Grid container spacing={3}>
+            {/* Left: Form + Products */}
+            <Grid item xs={12} md={7}>
+              <Typography variant="subtitle1" fontWeight="bold" gutterBottom>
+                Select Retailer & Seller
+              </Typography>
+
+              <Grid container spacing={2} sx={{ mb: 3 }}>
+                <Grid item xs={12}>
+                  <Autocomplete
+                    options={retailers}
+                    getOptionLabel={getRetailerLabel}
+                    value={selectedRetailer}
+                    onChange={(_, value) => handleRetailerChange(value)}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        label="Select Retailer"
+                        placeholder="Search by name or phone..."
+                        required
+                        size="small"
+                      />
+                    )}
+                    isOptionEqualToValue={(option, value) => option.id === value.id}
+                  />
+                </Grid>
+
+                <Grid item xs={12}>
+                  <Autocomplete
+                    options={sellers}
+                    getOptionLabel={getSellerLabel}
+                    value={selectedSeller}
+                    onChange={(_, value) => handleSellerChange(value)}
+                    loading={loadingSellers}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        label="Select Seller"
+                        placeholder="Search by business name or phone..."
+                        required
+                        size="small"
+                      />
+                    )}
+                    isOptionEqualToValue={(option, value) => option.id === value.id}
+                  />
+                </Grid>
+
+                <Grid item xs={12}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Delivery Address"
+                    value={deliveryAddress}
+                    onChange={(e) => setDeliveryAddress(e.target.value)}
+                    multiline
+                    rows={2}
+                  />
+                </Grid>
+
+                <Grid item xs={12}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Notes (optional)"
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                  />
+                </Grid>
+              </Grid>
+
+              <Divider sx={{ mb: 2 }} />
+
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+                <Typography variant="subtitle1" fontWeight="bold">
+                  Add Products
+                </Typography>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<AddCircleOutline />}
+                  onClick={() => setCustomItemDialog(true)}
+                  color="warning"
+                >
+                  Add Custom Item
+                </Button>
+              </Box>
+
+              {!selectedSeller ? (
+                <Alert severity="warning" sx={{ mb: 2 }}>Select a seller first to see their products</Alert>
+              ) : (
+                <>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    placeholder="Search products by name, brand..."
+                    value={productSearch}
+                    onChange={(e) => setProductSearch(e.target.value)}
+                    sx={{ mb: 2 }}
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <Search />
+                        </InputAdornment>
+                      ),
+                    }}
+                  />
+
+                  {loadingProducts ? (
+                    <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+                      <CircularProgress />
+                    </Box>
+                  ) : products.length === 0 ? (
+                    <Alert severity="info">
+                      No products in this seller&apos;s inventory. Use &quot;Add Custom Item&quot; to add products manually.
+                    </Alert>
+                  ) : filteredProducts.length === 0 ? (
+                    <Alert severity="info">
+                      No products match &quot;{productSearch}&quot;. Try a different search or use &quot;Add Custom Item&quot;.
+                    </Alert>
+                  ) : (
+                    <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 300 }}>
+                      <Table size="small" stickyHeader>
+                        <TableHead>
+                          <TableRow>
+                            <TableCell>Product</TableCell>
+                            <TableCell>Price</TableCell>
+                            <TableCell>Stock</TableCell>
+                            <TableCell align="center">Add</TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {filteredProducts.slice(0, 50).map((product) => (
+                            <TableRow key={product.id} hover>
+                              <TableCell>
+                                <Typography variant="body2" fontWeight="medium">
+                                  {product.name}
+                                </Typography>
+                                <Typography variant="caption" color="text.secondary">
+                                  {[product.brand, product.category].filter(Boolean).join(' • ')}
+                                </Typography>
+                              </TableCell>
+                              <TableCell>₹{product.price}</TableCell>
+                              <TableCell>
+                                <Chip
+                                  label={product.stock_available > 0 ? product.stock_available : 'Out'}
+                                  size="small"
+                                  color={product.stock_available > 0 ? 'success' : 'error'}
+                                  variant="outlined"
+                                />
+                              </TableCell>
+                              <TableCell align="center">
+                                <IconButton size="small" color="primary" onClick={() => addProductToOrder(product)}>
+                                  <Add />
+                                </IconButton>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  )}
+                </>
+              )}
+            </Grid>
+
+            {/* Right: Order Summary */}
+            <Grid item xs={12} md={5}>
+              <Paper sx={{ p: 2, position: 'sticky', top: 0 }}>
+                <Typography variant="subtitle1" fontWeight="bold" gutterBottom>
+                  Order Summary
+                </Typography>
+
+                {orderItems.length === 0 ? (
+                  <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>
+                    No items added yet
+                  </Typography>
+                ) : (
+                  <>
+                    <TableContainer sx={{ maxHeight: 300, mb: 2 }}>
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow>
+                            <TableCell>Item</TableCell>
+                            <TableCell>Qty</TableCell>
+                            <TableCell>Price</TableCell>
+                            <TableCell>Total</TableCell>
+                            <TableCell></TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {orderItems.map((item, index) => (
+                            <TableRow key={index}>
+                              <TableCell>
+                                <Typography variant="body2" noWrap sx={{ maxWidth: 100 }}>
+                                  {item.product_name}
+                                </Typography>
+                                {item.is_custom && (
+                                  <Chip label="Custom" size="small" color="warning" sx={{ mt: 0.5 }} />
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                <TextField
+                                  type="number"
+                                  size="small"
+                                  value={item.quantity}
+                                  onChange={(e) => updateItemQuantity(index, parseInt(e.target.value) || 0)}
+                                  sx={{ width: 55 }}
+                                  inputProps={{ min: 1 }}
+                                />
+                              </TableCell>
+                              <TableCell>
+                                <TextField
+                                  type="number"
+                                  size="small"
+                                  value={item.price}
+                                  onChange={(e) => updateItemPrice(index, parseFloat(e.target.value) || 0)}
+                                  sx={{ width: 65 }}
+                                  inputProps={{ min: 0, step: 0.5 }}
+                                />
+                              </TableCell>
+                              <TableCell>₹{(item.quantity * item.price).toFixed(0)}</TableCell>
+                              <TableCell>
+                                <IconButton size="small" color="error" onClick={() => removeItem(index)}>
+                                  <Delete fontSize="small" />
+                                </IconButton>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+
+                    <Divider sx={{ my: 1 }} />
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+                      <Typography variant="h6">Total:</Typography>
+                      <Typography variant="h6" color="primary.main" fontWeight="bold">
+                        ₹{orderTotal.toFixed(2)}
+                      </Typography>
+                    </Box>
+                  </>
+                )}
+
+                <Divider sx={{ my: 1 }} />
+
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={sendWhatsApp}
+                      onChange={(e) => setSendWhatsApp(e.target.checked)}
+                      color="success"
+                    />
+                  }
+                  label={
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <WhatsApp color="success" fontSize="small" />
+                      <Typography variant="body2">Send WhatsApp to Seller</Typography>
+                    </Box>
+                  }
+                />
+              </Paper>
+            </Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={closePlaceOrder}>Cancel</Button>
           <Button
             variant="contained"
-            startIcon={<Receipt />}
-            onClick={() => {
-              // Handle print/download invoice
-              toast('Invoice download functionality coming soon');
-            }}
+            startIcon={submitting ? <CircularProgress size={18} color="inherit" /> : <Send />}
+            onClick={handleSubmitOrder}
+            disabled={submitting || orderItems.length === 0 || !selectedRetailer || !selectedSeller}
           >
-            Download Invoice
+            {submitting ? 'Placing...' : 'Place Order'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Custom Item Dialog */}
+      <Dialog open={customItemDialog} onClose={() => setCustomItemDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Add Custom Item (Not in Inventory)</DialogTitle>
+        <DialogContent>
+          <Alert severity="warning" sx={{ mb: 2, mt: 1 }}>
+            This item will be marked as custom in the WhatsApp message sent to the seller.
+          </Alert>
+          <Grid container spacing={2} sx={{ mt: 0 }}>
+            <Grid item xs={12}>
+              <TextField
+                fullWidth
+                label="Product Name"
+                value={customItem.product_name}
+                onChange={(e) => setCustomItem({ ...customItem, product_name: e.target.value })}
+                placeholder="e.g., Tata Salt 1kg"
+              />
+            </Grid>
+            <Grid item xs={6}>
+              <TextField
+                fullWidth
+                label="Quantity"
+                value={customItem.quantity}
+                onChange={(e) => setCustomItem({ ...customItem, quantity: parseInt(e.target.value) || 0 })}
+                placeholder="e.g., 5"
+              />
+            </Grid>
+            <Grid item xs={6}>
+              <TextField
+                fullWidth
+                label="Price (₹)"
+                value={customItem.price}
+                onChange={(e) => setCustomItem({ ...customItem, price: parseFloat(e.target.value) || 0 })}
+                placeholder="e.g., 25.50"
+              />
+            </Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCustomItemDialog(false)}>Cancel</Button>
+          <Button variant="contained" onClick={addCustomItemToOrder} color="warning">
+            Add Item
           </Button>
         </DialogActions>
       </Dialog>

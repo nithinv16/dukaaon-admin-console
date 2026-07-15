@@ -203,7 +203,7 @@ export default function UserProfilePage() {
       });
 
       // Load seller details if user is a seller
-      if (user.role === 'wholesaler' || user.role === 'manufacturer') {
+      if (user.role === 'seller' || user.role === 'wholesaler' || user.role === 'manufacturer') {
         await loadSellerDetails(userId);
       }
 
@@ -362,13 +362,13 @@ export default function UserProfilePage() {
               <Card>
                 <CardContent sx={{ textAlign: 'center' }}>
                   <Avatar
-                    src={profile.profile_image_url || profile.shop_image_url}
+                    src={profile.profile_image_url || profile.shop_image_url || sellerDetails?.image_url}
                     sx={{ width: 120, height: 120, mx: 'auto', mb: 2 }}
                   >
                     {businessDetails.shopName?.[0] || 'U'}
                   </Avatar>
                   <Typography variant="h6">
-                    {businessDetails.shopName || businessDetails.business_name || 'No Name'}
+                    {businessDetails.shopName || businessDetails.business_name || sellerDetails?.business_name || 'No Name'}
                   </Typography>
                   <Chip
                     label={profile.role}
@@ -380,6 +380,24 @@ export default function UserProfilePage() {
                     color={profile.status === 'active' ? 'success' : 'default'}
                     sx={{ mt: 1, ml: 1 }}
                   />
+                  {(profile.shop_image_url || sellerDetails?.image_url) && (
+                    <Box sx={{ mt: 2 }}>
+                      <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+                        Shop Image
+                      </Typography>
+                      <Box
+                        component="img"
+                        src={profile.shop_image_url || sellerDetails?.image_url}
+                        alt="Shop"
+                        sx={{
+                          width: '100%',
+                          maxHeight: 200,
+                          objectFit: 'cover',
+                          borderRadius: 1,
+                        }}
+                      />
+                    </Box>
+                  )}
                 </CardContent>
               </Card>
             </Grid>

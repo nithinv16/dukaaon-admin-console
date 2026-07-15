@@ -49,47 +49,68 @@ async function sendViaAuthkey(phoneNumber: string, message: string, templateId?:
     console.log(`Sending WhatsApp to: +${country_code} ${mobile} (${templateId ? 'Template' : 'Text'})`);
 
     try {
-        const params = new URLSearchParams({
-            authkey: authkeyApiKey,
-            mobile: mobile,
-            country_code: country_code,
-        });
-
-        if (authkeySenderId) {
-            params.append('sid', authkeySenderId);
-        }
+        let response;
+        let result;
 
         if (templateId) {
-            params.append('wid', templateId); // Using WID as requested
-
-            // Map variables to arg1, arg2, etc.
+            // Use JSON POST endpoint for templates (same as main app)
+            const bodyValues: Record<string, string> = {};
             if (variables) {
                 const values = Object.values(variables);
                 values.forEach((val, index) => {
-                    params.append(`arg${index + 1}`, val);
+                    bodyValues[String(index + 1)] = String(val) || '-';
                 });
             }
+
+            const payload: any = {
+                country_code: country_code,
+                mobile: mobile,
+                wid: templateId,
+                type: 'text',
+                bodyValues: bodyValues,
+            };
+
+            console.log('Authkey Template Request:', JSON.stringify(payload));
+
+            response = await fetch('https://console.authkey.io/restapi/requestjson.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Basic ${authkeyApiKey}`,
+                },
+                body: JSON.stringify(payload),
+            });
         } else {
-            params.append('message', message);
-            // params.append('type', 'text'); // Usually inferred
+            // Use JSON POST for plain text messages too
+            const payload: any = {
+                country_code: country_code,
+                mobile: mobile,
+                message: message,
+                type: 'text',
+            };
+
+            console.log('Authkey Text Request:', JSON.stringify(payload));
+
+            response = await fetch('https://console.authkey.io/restapi/requestjson.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Basic ${authkeyApiKey}`,
+                },
+                body: JSON.stringify(payload),
+            });
         }
 
-        const url = `https://api.authkey.io/request?${params.toString()}`;
-        // Log URL safely (hide authkey)
-        console.log('Authkey Request URL:', url.replace(authkeyApiKey, '***'));
-
-        const response = await fetch(url);
-        const result = await response.json();
+        result = await response.json();
         console.log('Authkey Response:', JSON.stringify(result));
 
         if (!response.ok || result.status === 'error' || result.Message === 'Connection Error') {
-            // Handle specific "Connection Error" as failure
             throw new Error(result.Message || result.message || 'Failed to send message');
         }
 
         return {
             success: true,
-            messageId: result.message_id || result.id || result.MessageId, // Varies
+            messageId: result.message_id || result.id || result.MessageId,
             response: result,
         };
     } catch (error) {

@@ -317,16 +317,22 @@ export default function UsersPage() {
       flex: 1,
       hideable: false,
       valueGetter: (params: any) => {
-        // Use the processed shopName property (similar to orders page)
-        return params.row.shopName || 'N/A';
+        return params.row.shopName || params.row.phone_number || 'N/A';
       },
       renderCell: (params: GridRenderCellParams) => {
-        // Use the processed shopName property (similar to orders page)
-        const name = params.row.shopName || 'N/A';
+        const name = params.row.shopName;
+        const phone = params.row.phone_number;
         return (
-          <Typography variant="body2" noWrap>
-            {name}
-          </Typography>
+          <Box>
+            <Typography variant="body2" noWrap>
+              {name || phone || 'N/A'}
+            </Typography>
+            {name && phone && (
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {phone}
+              </Typography>
+            )}
+          </Box>
         );
       },
     },

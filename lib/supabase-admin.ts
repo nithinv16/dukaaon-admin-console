@@ -562,56 +562,68 @@ export const adminQueries = {
   async getAnalytics() {
     const supabase = getAdminSupabaseClient();
 
-    // Get total orders
-    const { count: totalOrders } = await supabase
+    // Fetch all orders with status and amount for accurate counting
+    const { data: allOrders, error: ordersError } = await supabase
       .from('orders')
-      .select('*', { count: 'exact', head: true });
+      .select('status, total_amount');
 
-    // Get pending orders count
-    const { count: pendingOrders } = await supabase
-      .from('orders')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'pending');
-
-    // Get delivered orders count (changed from completed)
-    const { count: deliveredOrders } = await supabase
-      .from('orders')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'delivered');
-
-    // Get cancelled orders count
-    const { count: cancelledOrders } = await supabase
-      .from('orders')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'cancelled');
-
-    // Get total revenue from delivered orders (changed from completed)
-    const { data: revenueData, error: revenueError } = await supabase
-      .from('orders')
-      .select('total_amount')
-      .eq('status', 'delivered');
-
-    if (revenueError) {
-      console.error('Error fetching revenue:', revenueError);
+    if (ordersError) {
+      console.error('Error fetching orders for analytics:', ordersError);
     }
 
-    const totalRevenue = revenueData?.reduce((sum: number, order: any) => {
-      const amount = Number(order.total_amount) || 0;
-      return sum + amount;
-    }, 0) || 0;
+    const ordersList = allOrders || [];
+    const totalOrders = ordersList.length;
+    const pendingOrders = ordersList.filter((o: any) => o.status === 'pending' || o.status === 'processing').length;
+    const deliveredOrders = ordersList.filter((o: any) => o.status === 'delivered' || o.status === 'completed').length;
+    const cancelledOrders = ordersList.filter((o: any) => o.status === 'cancelled').length;
+    const totalRevenue = ordersList
+      .filter((o: any) => o.status === 'delivered' || o.status === 'completed')
+      .reduce((sum: number, o: any) => sum + (Number(o.total_amount) || 0), 0);
 
-    // Get total users
-    const { count: totalUsers } = await supabase
+    // Fetch all profiles for user stats
+    const { data: allProfiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('*', { count: 'exact', head: true });
+      .select('id, role, status, kyc_status');
+
+    if (profilesError) {
+      console.error('Error fetching profiles for analytics:', profilesError);
+    }
+
+    const profilesList = allProfiles || [];
+    const totalUsers = profilesList.length;
+    const activeUsers = profilesList.filter((p: any) => p.status === 'active').length;
+    const pendingKyc = profilesList.filter((p: any) => !p.kyc_status || p.kyc_status === 'pending').length;
+    const blockedUsers = profilesList.filter((p: any) => p.status === 'suspended' || p.status === 'blocked').length;
+    const retailers = profilesList.filter((p: any) => p.role === 'retailer').length;
+    const wholesalers = profilesList.filter((p: any) => p.role === 'wholesaler' || p.role === 'seller').length;
+    const manufacturers = profilesList.filter((p: any) => p.role === 'manufacturer').length;
+
+    // Get total products count
+    const { data: productIds, error: productsError } = await supabase
+      .from('products')
+      .select('id');
+
+    if (productsError) {
+      console.error('Error fetching products for analytics:', productsError);
+    }
+
+    const totalProducts = productIds?.length || 0;
 
     return {
-      totalOrders: totalOrders || 0,
-      pendingOrders: pendingOrders || 0,
-      deliveredOrders: deliveredOrders || 0,
-      cancelledOrders: cancelledOrders || 0,
+      totalOrders,
+      pendingOrders,
+      deliveredOrders,
+      cancelledOrders,
+      completedOrders: deliveredOrders,
       totalRevenue,
-      totalUsers: totalUsers || 0
+      totalUsers,
+      activeUsers,
+      pendingKyc,
+      blockedUsers,
+      totalProducts,
+      retailers,
+      wholesalers,
+      manufacturers,
     };
   },
 
@@ -1433,6 +1445,24 @@ export const adminQueries = {
       .from('profiles')
       .delete()
       .eq('id', userId);
+
+    if (error) throw error;
+    return { success: true };
+  },
+
+  async deleteOrder(orderId: string) {
+    const supabase = getAdminSupabaseClient();
+
+    // Delete order items first if they exist in a separate table
+    await supabase
+      .from('order_items')
+      .delete()
+      .eq('order_id', orderId);
+
+    const { error } = await supabase
+      .from('orders')
+      .delete()
+      .eq('id', orderId);
 
     if (error) throw error;
     return { success: true };
