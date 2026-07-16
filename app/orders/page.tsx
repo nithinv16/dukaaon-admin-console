@@ -125,6 +125,25 @@ export default function OrdersPage() {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
 
+  // Edit Order state
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [editItems, setEditItems] = useState<OrderItem[]>([]);
+  const [editDeliveryAddress, setEditDeliveryAddress] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editStatus, setEditStatus] = useState('');
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editCustomItemDialog, setEditCustomItemDialog] = useState(false);
+  const [editCustomItem, setEditCustomItem] = useState({ product_name: '', quantity: 1, price: 0 });
+
+  // Assign Delivery Partner state
+  const [assignDialogOpen, setAssignDialogOpen] = useState(false);
+  const [assigningOrder, setAssigningOrder] = useState<Order | null>(null);
+  const [deliveryPartners, setDeliveryPartners] = useState<any[]>([]);
+  const [selectedPartner, setSelectedPartner] = useState<any | null>(null);
+  const [loadingPartners, setLoadingPartners] = useState(false);
+  const [assigningPartner, setAssigningPartner] = useState(false);
+
   // Place Order state
   const [placeOrderOpen, setPlaceOrderOpen] = useState(false);
   const [sellers, setSellers] = useState<Seller[]>([]);
@@ -146,6 +165,28 @@ export default function OrdersPage() {
   useEffect(() => {
     loadOrders();
     loadStats();
+  }, [page, pageSize, searchTerm, filterStatus]);
+
+  // Auto-refresh: subscribe to real-time order changes
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    const channel = supabase
+      .channel('orders-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'orders' },
+        () => {
+          loadOrders();
+          loadStats();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, [page, pageSize, searchTerm, filterStatus]);
 
   const loadOrders = async () => {
@@ -253,6 +294,169 @@ export default function OrdersPage() {
         return <Cancel />;
       default:
         return <Receipt />;
+    }
+  };
+
+  // ===== Edit Order Functions =====
+
+  const openEditOrder = (order: Order) => {
+    setEditingOrder(order);
+    const items: OrderItem[] = (order.items || []).map((item: any) => ({
+      product_id: item.product_id || null,
+      product_name: item.product_name || item.name || 'Product',
+      quantity: item.quantity || 1,
+      price: item.price || 0,
+      is_custom: item.is_custom || false,
+    }));
+    setEditItems(items);
+    setEditDeliveryAddress(
+      typeof order.delivery_address === 'string'
+        ? order.delivery_address
+        : typeof order.delivery_address === 'object' && order.delivery_address
+          ? JSON.stringify(order.delivery_address)
+          : ''
+    );
+    setEditNotes(order.notes || '');
+    setEditStatus(order.status || 'pending');
+    setEditDialogOpen(true);
+  };
+
+  const closeEditOrder = () => {
+    setEditDialogOpen(false);
+    setEditingOrder(null);
+    setEditItems([]);
+    setEditDeliveryAddress('');
+    setEditNotes('');
+    setEditStatus('');
+  };
+
+  const editUpdateItemQuantity = (index: number, quantity: number) => {
+    if (quantity <= 0) {
+      setEditItems(editItems.filter((_, i) => i !== index));
+      return;
+    }
+    setEditItems(editItems.map((item, i) => i === index ? { ...item, quantity } : item));
+  };
+
+  const editUpdateItemPrice = (index: number, price: number) => {
+    setEditItems(editItems.map((item, i) => i === index ? { ...item, price } : item));
+  };
+
+  const editRemoveItem = (index: number) => {
+    setEditItems(editItems.filter((_, i) => i !== index));
+  };
+
+  const addEditCustomItem = () => {
+    if (!editCustomItem.product_name || editCustomItem.price <= 0 || editCustomItem.quantity <= 0) {
+      toast.error('Please fill all fields for custom item');
+      return;
+    }
+    setEditItems([...editItems, {
+      product_id: null,
+      product_name: editCustomItem.product_name,
+      quantity: editCustomItem.quantity,
+      price: editCustomItem.price,
+      is_custom: true,
+    }]);
+    setEditCustomItem({ product_name: '', quantity: 1, price: 0 });
+    setEditCustomItemDialog(false);
+  };
+
+  const editOrderTotal = editItems.reduce((sum, item) => sum + item.quantity * item.price, 0);
+
+  const handleSaveEditOrder = async () => {
+    if (!editingOrder) return;
+
+    setEditSubmitting(true);
+    try {
+      const response = await fetch('/api/admin/orders', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: editingOrder.id,
+          items: editItems,
+          delivery_address: editDeliveryAddress,
+          notes: editNotes,
+          status: editStatus,
+          total_amount: editOrderTotal,
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to update order');
+
+      toast.success('Order updated successfully');
+      closeEditOrder();
+      loadOrders();
+      loadStats();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update order');
+    } finally {
+      setEditSubmitting(false);
+    }
+  };
+
+  // ===== Assign Delivery Partner Functions =====
+
+  const openAssignDelivery = (order: Order) => {
+    setAssigningOrder(order);
+    setAssignDialogOpen(true);
+    setSelectedPartner(null);
+    loadDeliveryPartners();
+  };
+
+  const closeAssignDelivery = () => {
+    setAssignDialogOpen(false);
+    setAssigningOrder(null);
+    setSelectedPartner(null);
+    setDeliveryPartners([]);
+  };
+
+  const loadDeliveryPartners = async () => {
+    try {
+      setLoadingPartners(true);
+      const response = await fetch('/api/admin/delivery-partners?action=list');
+      if (!response.ok) throw new Error('Failed to fetch delivery partners');
+      const result = await response.json();
+      setDeliveryPartners(result.partners || []);
+    } catch (err) {
+      toast.error('Failed to load delivery partners');
+      setDeliveryPartners([]);
+    } finally {
+      setLoadingPartners(false);
+    }
+  };
+
+  const handleAssignDelivery = async () => {
+    if (!assigningOrder || !selectedPartner) return;
+
+    setAssigningPartner(true);
+    try {
+      const response = await fetch('/api/admin/orders/assign-delivery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: assigningOrder.id,
+          delivery_partner_id: selectedPartner.id,
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to assign delivery partner');
+
+      toast.success(`Delivery assigned to ${selectedPartner.full_name || selectedPartner.name}`);
+      if (result.whatsapp?.sent) {
+        toast.success('WhatsApp notification sent to delivery partner');
+      } else if (result.whatsapp?.error) {
+        toast.error(`WhatsApp failed: ${result.whatsapp.error}`);
+      }
+
+      closeAssignDelivery();
+      loadOrders();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to assign delivery partner');
+    } finally {
+      setAssigningPartner(false);
     }
   };
 
@@ -607,8 +811,8 @@ export default function OrdersPage() {
     {
       field: 'actions',
       headerName: 'Actions',
-      width: 150,
-      minWidth: 130,
+      width: 190,
+      minWidth: 170,
       flex: 0,
       sortable: false,
       filterable: false,
@@ -625,11 +829,17 @@ export default function OrdersPage() {
           </IconButton>
           <IconButton
             size="small"
-            onClick={() => {
-              toast('Edit order functionality coming soon');
-            }}
+            onClick={() => openEditOrder(params.row)}
           >
             <Edit />
+          </IconButton>
+          <IconButton
+            size="small"
+            color="info"
+            onClick={() => openAssignDelivery(params.row)}
+            title="Assign Delivery Partner"
+          >
+            <LocalShipping />
           </IconButton>
           <IconButton
             size="small"
@@ -1341,6 +1551,325 @@ export default function OrdersPage() {
           <Button onClick={() => setCustomItemDialog(false)}>Cancel</Button>
           <Button variant="contained" onClick={addCustomItemToOrder} color="warning">
             Add Item
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Edit Order Dialog */}
+      <Dialog
+        open={editDialogOpen}
+        onClose={closeEditOrder}
+        maxWidth="md"
+        fullWidth
+        PaperProps={{ sx: { height: '85vh' } }}
+      >
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Edit color="primary" />
+          Edit Order {editingOrder ? `#${editingOrder.id.slice(-8)}` : ''}
+        </DialogTitle>
+        <DialogContent dividers>
+          {editingOrder && (
+            <Grid container spacing={3}>
+              {/* Order Status */}
+              <Grid item xs={12}>
+                <FormControl fullWidth size="small">
+                  <InputLabel>Status</InputLabel>
+                  <Select
+                    value={editStatus}
+                    label="Status"
+                    onChange={(e) => setEditStatus(e.target.value)}
+                  >
+                    <MenuItem value="pending">Pending</MenuItem>
+                    <MenuItem value="processing">Processing</MenuItem>
+                    <MenuItem value="shipped">Shipped</MenuItem>
+                    <MenuItem value="delivered">Delivered</MenuItem>
+                    <MenuItem value="cancelled">Cancelled</MenuItem>
+                  </Select>
+                </FormControl>
+              </Grid>
+
+              {/* Delivery Address */}
+              <Grid item xs={12}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Delivery Address"
+                  value={editDeliveryAddress}
+                  onChange={(e) => setEditDeliveryAddress(e.target.value)}
+                  multiline
+                  rows={2}
+                />
+              </Grid>
+
+              {/* Notes */}
+              <Grid item xs={12}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Notes"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  multiline
+                  rows={2}
+                />
+              </Grid>
+
+              {/* Order Items */}
+              <Grid item xs={12}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+                  <Typography variant="subtitle1" fontWeight="bold">
+                    Order Items
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<AddCircleOutline />}
+                    onClick={() => setEditCustomItemDialog(true)}
+                    color="warning"
+                  >
+                    Add Item
+                  </Button>
+                </Box>
+
+                {editItems.length === 0 ? (
+                  <Alert severity="info">No items in this order</Alert>
+                ) : (
+                  <TableContainer component={Paper} variant="outlined">
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Product</TableCell>
+                          <TableCell sx={{ width: 80 }}>Qty</TableCell>
+                          <TableCell sx={{ width: 90 }}>Price (₹)</TableCell>
+                          <TableCell sx={{ width: 80 }}>Total</TableCell>
+                          <TableCell sx={{ width: 50 }}></TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {editItems.map((item, index) => (
+                          <TableRow key={index}>
+                            <TableCell>
+                              <Typography variant="body2">
+                                {item.product_name}
+                              </Typography>
+                              {item.is_custom && (
+                                <Chip label="Custom" size="small" color="warning" sx={{ mt: 0.5 }} />
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              <TextField
+                                type="number"
+                                size="small"
+                                value={item.quantity}
+                                onChange={(e) => editUpdateItemQuantity(index, parseInt(e.target.value) || 0)}
+                                sx={{ width: 65 }}
+                                inputProps={{ min: 1 }}
+                              />
+                            </TableCell>
+                            <TableCell>
+                              <TextField
+                                type="number"
+                                size="small"
+                                value={item.price}
+                                onChange={(e) => editUpdateItemPrice(index, parseFloat(e.target.value) || 0)}
+                                sx={{ width: 75 }}
+                                inputProps={{ min: 0, step: 0.5 }}
+                              />
+                            </TableCell>
+                            <TableCell>
+                              <Typography variant="body2" fontWeight="medium">
+                                ₹{(item.quantity * item.price).toFixed(0)}
+                              </Typography>
+                            </TableCell>
+                            <TableCell>
+                              <IconButton size="small" color="error" onClick={() => editRemoveItem(index)}>
+                                <Delete fontSize="small" />
+                              </IconButton>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                )}
+
+                <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 2 }}>
+                  <Typography variant="h6">
+                    Total: <strong>₹{editOrderTotal.toFixed(2)}</strong>
+                  </Typography>
+                </Box>
+              </Grid>
+            </Grid>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={closeEditOrder}>Cancel</Button>
+          <Button
+            variant="contained"
+            onClick={handleSaveEditOrder}
+            disabled={editSubmitting || editItems.length === 0}
+            startIcon={editSubmitting ? <CircularProgress size={18} color="inherit" /> : undefined}
+          >
+            {editSubmitting ? 'Saving...' : 'Save Changes'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Edit Order - Add Custom Item Dialog */}
+      <Dialog open={editCustomItemDialog} onClose={() => setEditCustomItemDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Add Item to Order</DialogTitle>
+        <DialogContent>
+          <Grid container spacing={2} sx={{ mt: 0 }}>
+            <Grid item xs={12}>
+              <TextField
+                fullWidth
+                label="Product Name"
+                value={editCustomItem.product_name}
+                onChange={(e) => setEditCustomItem({ ...editCustomItem, product_name: e.target.value })}
+                placeholder="e.g., Tata Salt 1kg"
+              />
+            </Grid>
+            <Grid item xs={6}>
+              <TextField
+                fullWidth
+                label="Quantity"
+                type="number"
+                value={editCustomItem.quantity}
+                onChange={(e) => setEditCustomItem({ ...editCustomItem, quantity: parseInt(e.target.value) || 0 })}
+              />
+            </Grid>
+            <Grid item xs={6}>
+              <TextField
+                fullWidth
+                label="Price (₹)"
+                type="number"
+                value={editCustomItem.price}
+                onChange={(e) => setEditCustomItem({ ...editCustomItem, price: parseFloat(e.target.value) || 0 })}
+              />
+            </Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setEditCustomItemDialog(false)}>Cancel</Button>
+          <Button variant="contained" onClick={addEditCustomItem} color="primary">
+            Add Item
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Assign Delivery Partner Dialog */}
+      <Dialog
+        open={assignDialogOpen}
+        onClose={closeAssignDelivery}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <LocalShipping color="info" />
+          Assign Delivery Partner
+        </DialogTitle>
+        <DialogContent>
+          {assigningOrder && (
+            <Box sx={{ mt: 1 }}>
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Order #{assigningOrder.id.slice(-8)} - ₹{assigningOrder.total_amount?.toLocaleString() || '0'}
+              </Alert>
+
+              <Typography variant="subtitle2" gutterBottom>
+                Select a Delivery Partner
+              </Typography>
+
+              {loadingPartners ? (
+                <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+                  <CircularProgress />
+                </Box>
+              ) : deliveryPartners.length === 0 ? (
+                <Alert severity="warning">No delivery partners found. Add partners in Delivery Partners section.</Alert>
+              ) : (
+                <Autocomplete
+                  options={deliveryPartners}
+                  getOptionLabel={(partner: any) => {
+                    const name = partner.full_name || partner.name || '';
+                    const phone = partner.phone_number || '';
+                    const status = partner.is_online ? '🟢' : '🔴';
+                    const vehicle = partner.vehicle_type ? ` (${partner.vehicle_type})` : '';
+                    return `${status} ${name}${vehicle} - ${phone}`;
+                  }}
+                  value={selectedPartner}
+                  onChange={(_, value) => setSelectedPartner(value)}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="Search delivery partner..."
+                      placeholder="By name or phone number"
+                      size="small"
+                    />
+                  )}
+                  renderOption={(props, partner: any) => (
+                    <Box component="li" {...props} key={partner.id}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, width: '100%' }}>
+                        <Avatar sx={{ width: 32, height: 32, bgcolor: partner.is_online ? 'success.main' : 'grey.400' }}>
+                          {(partner.full_name || partner.name || 'D')[0].toUpperCase()}
+                        </Avatar>
+                        <Box sx={{ flex: 1 }}>
+                          <Typography variant="body2" fontWeight="medium">
+                            {partner.full_name || partner.name || 'Unknown'}
+                            {partner.vehicle_type && (
+                              <Chip label={partner.vehicle_type} size="small" sx={{ ml: 1 }} />
+                            )}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {partner.phone_number || 'No phone'} {partner.is_online ? '• Online' : '• Offline'}
+                            {partner.total_deliveries ? ` • ${partner.total_deliveries} deliveries` : ''}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    </Box>
+                  )}
+                  isOptionEqualToValue={(option, value) => option.id === value.id}
+                />
+              )}
+
+              {selectedPartner && (
+                <Paper sx={{ p: 2, mt: 2 }} variant="outlined">
+                  <Typography variant="subtitle2" gutterBottom>Selected Partner</Typography>
+                  <Stack spacing={0.5}>
+                    <Typography variant="body2">
+                      <strong>Name:</strong> {selectedPartner.full_name || selectedPartner.name}
+                    </Typography>
+                    <Typography variant="body2">
+                      <strong>Phone:</strong> {selectedPartner.phone_number}
+                    </Typography>
+                    <Typography variant="body2">
+                      <strong>Vehicle:</strong> {selectedPartner.vehicle_type || 'N/A'}
+                    </Typography>
+                    <Typography variant="body2">
+                      <strong>Status:</strong>{' '}
+                      <Chip
+                        label={selectedPartner.is_online ? 'Online' : 'Offline'}
+                        size="small"
+                        color={selectedPartner.is_online ? 'success' : 'default'}
+                      />
+                    </Typography>
+                  </Stack>
+                  <Alert severity="info" sx={{ mt: 2 }}>
+                    A WhatsApp message with order details will be sent to this delivery partner.
+                  </Alert>
+                </Paper>
+              )}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={closeAssignDelivery}>Cancel</Button>
+          <Button
+            variant="contained"
+            onClick={handleAssignDelivery}
+            disabled={assigningPartner || !selectedPartner}
+            startIcon={assigningPartner ? <CircularProgress size={18} color="inherit" /> : <LocalShipping />}
+            color="info"
+          >
+            {assigningPartner ? 'Assigning...' : 'Assign & Notify'}
           </Button>
         </DialogActions>
       </Dialog>

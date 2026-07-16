@@ -165,6 +165,27 @@ export default function NotificationBell({ onNotificationReceived }: Notificatio
           icon: '/favicon.ico'
         });
       }
+
+      // Send WhatsApp notification to admin (skip if admin-placed order)
+      const isAdminOrder = order.order_number?.startsWith('ADM');
+      if (!isAdminOrder) {
+        try {
+          await fetch('/api/admin/orders/notify-admin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              order_id: order.id,
+              order_number: order.order_number,
+              total_amount: order.total_amount,
+              retailer_id: order.retailer_id || order.user_id || '',
+              seller_id: order.seller_id || '',
+              items_count: order.items?.length || 0,
+            }),
+          });
+        } catch (e) {
+          console.error('Failed to send admin WhatsApp notification:', e);
+        }
+      }
     } catch (error) {
       console.error('Error handling new order:', error);
     }
