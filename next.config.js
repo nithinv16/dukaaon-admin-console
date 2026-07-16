@@ -12,6 +12,8 @@ const nextConfig = {
     NEXT_PUBLIC_APP_ENV: process.env.NEXT_PUBLIC_APP_ENV || 'production',
     // Explicitly pass service role key to runtime (for AWS Amplify compatibility)
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    AUTHKEY_API_KEY: process.env.AUTHKEY_API_KEY,
+    AUTHKEY_SENDER_ID: process.env.AUTHKEY_SENDER_ID,
   },
   
   // Note: Removed 'output: standalone' as it may conflict with AWS Amplify's deployment model
