@@ -56,6 +56,8 @@ export async function POST(request: NextRequest) {
         is_default: v.is_default || false,
         display_order: v.display_order || 0,
         is_active: true,
+        // Links the variant row to its own product (receipt import). Only sent when known.
+        ...(v.variant_product_id ? { variant_product_id: v.variant_product_id } : {}),
       })))
       .select();
 

@@ -84,6 +84,23 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     checkStoredSession();
     setLoading(false);
+    // The API now requires the server session cookie set at login. A browser holding only
+    // the old localStorage session (from before this change) or an expired cookie is sent
+    // back to the login page instead of seeing every request fail.
+    if (localStorage.getItem('admin_session')) {
+      fetch('/api/admin/session', { cache: 'no-store' })
+        .then((res) => {
+          if (res.status === 401) {
+            localStorage.removeItem('admin_session');
+            localStorage.removeItem('tracking_session_id');
+            setUser(null);
+            setIsAdmin(false);
+            if (!window.location.pathname.startsWith('/login')) router.push('/login');
+          }
+        })
+        .catch(() => { /* offline: keep the local state, API calls will report errors */ });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const refreshAuth = () => {
@@ -110,6 +127,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
       localStorage.removeItem('tracking_session_id');
     }
 
+    try {
+      await fetch('/api/admin/logout', { method: 'POST' });
+    } catch {
+      // the cookie also expires on its own
+    }
     localStorage.removeItem('admin_session');
     setUser(null);
     setIsAdmin(false);

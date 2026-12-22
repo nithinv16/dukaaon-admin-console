@@ -1,88 +1,61 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminSupabaseClient } from '@/lib/supabase-admin';
+import {
+  ADMIN_COOKIE,
+  adminCookieOptions,
+  adminSessionConfigured,
+  signAdminSession,
+} from '@/lib/admin-session';
 
+const ADMIN_ROLE = (role: unknown) => {
+  const r = String(role || '');
+  return r.toLowerCase().includes('admin') || r === 'Super Admin' || r === 'Employee';
+};
+
+/**
+ * Admin login. Checks the credentials with validate_admin_credentials and, on success,
+ * sets the signed HttpOnly session cookie that middleware.ts requires on /api/admin/*.
+ * The response body is unchanged ({success, admin, message}) so the login page keeps working.
+ */
 export async function POST(request: NextRequest) {
   try {
     const { email, password } = await request.json();
 
     if (!email || !password) {
-      console.warn('⚠️  Validation attempt with missing email or password');
+      return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
+    }
+    if (!adminSessionConfigured()) {
+      console.error('ADMIN_SESSION_SECRET is not configured; refusing admin login');
       return NextResponse.json(
-        { error: 'Email and password are required' },
-        { status: 400 }
+        { success: false, message: 'Server configuration error. Please contact support.' },
+        { status: 503 }
       );
     }
 
-    console.log('🔐 Attempting admin credentials validation for:', email);
-
-    // This will throw an error if environment variables are not set
     const supabase = getAdminSupabaseClient();
-
-    // Call the admin credentials validation RPC function
     const { data, error } = await supabase.rpc('validate_admin_credentials', {
       input_email: email,
-      input_password: password
+      input_password: password,
     });
 
-    if (error) {
-      console.error('❌ Admin credentials validation RPC error:', {
-        code: error.code,
-        message: error.message,
-        details: error.details,
-        hint: error.hint,
-      });
-      return NextResponse.json(
-        { error: 'Invalid credentials' },
-        { status: 401 }
-      );
+    if (error || !data) {
+      if (error) console.error('Admin credentials validation RPC error:', error.code);
+      return NextResponse.json({ success: false, message: 'Invalid credentials' }, { status: 401 });
     }
 
-    console.log('✅ Admin credentials validated successfully for:', email);
-    console.log('📤 Data received from RPC:', JSON.stringify(data, null, 2));
-    console.log('📤 Data type:', typeof data);
-    console.log('📤 Data is null?', data === null);
-    console.log('📤 Data is undefined?', data === undefined);
-    
-    // Check if data exists
-    if (data === null || data === undefined) {
-      console.error('❌ RPC returned null/undefined data');
-      return NextResponse.json(
-        { 
-          success: false, 
-          message: 'No data returned from authentication',
-          debug: {
-            dataWasNull: data === null,
-            dataWasUndefined: data === undefined,
-          }
-        },
-        { status: 500 }
-      );
+    const admin = (data as any).admin;
+    if (!(data as any).success || !admin?.id || !admin?.email || !ADMIN_ROLE(admin.role)) {
+      return NextResponse.json(data, { status: 200 });
     }
-    
-    console.log('📤 Data keys:', Object.keys(data));
-    console.log('📤 data.success:', data.success);
-    console.log('📤 data.admin:', data.admin);
-    console.log('📤 Returning response...');
-    
-    return NextResponse.json(data, { status: 200 });
+
+    const response = NextResponse.json(data, { status: 200 });
+    response.cookies.set(ADMIN_COOKIE, await signAdminSession(admin), adminCookieOptions);
+    return response;
   } catch (error: any) {
-    console.error('❌ Admin credentials validation error:', {
-      message: error?.message,
-      stack: error?.stack,
-      name: error?.name,
-    });
-    
-    // Provide more helpful error message
+    console.error('Admin credentials validation error:', error?.message);
     const errorMessage = error?.message?.includes('not configured')
       ? 'Server configuration error. Please check environment variables in AWS Amplify.'
       : 'Internal server error';
-    
-    return NextResponse.json(
-      { 
-        error: errorMessage,
-        details: process.env.NODE_ENV === 'development' ? error?.message : undefined
-      },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }

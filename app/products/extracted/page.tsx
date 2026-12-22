@@ -303,13 +303,8 @@ export default function ExtractedProductsPage() {
               if (existingExactMatch) {
                 // Update existing product to link it to the variant group
                 try {
-                  const { getAdminSupabaseClient } = await import('@/lib/supabase-admin');
-                  const supabase = getAdminSupabaseClient();
-
-                  await supabase
-                    .from('products')
-                    .update({ variant_group_id: finalVariantGroupId })
-                    .eq('id', existingExactMatch.id);
+                  // Server route (service role stays on the server, never in the browser bundle).
+                  await adminQueries.updateProduct(existingExactMatch.id, { variant_group_id: finalVariantGroupId });
 
                   createdProducts.push({
                     id: existingExactMatch.id,
@@ -359,8 +354,6 @@ export default function ExtractedProductsPage() {
             // Use the first product as the "base" product for product_variants.product_id
             if (createdProducts.length > 0) {
               try {
-                const { getAdminSupabaseClient } = await import('@/lib/supabase-admin');
-                const supabase = getAdminSupabaseClient();
                 const { VariantService } = await import('@/lib/services/products/VariantService');
 
                 // Check if there's an existing base product for this variant group
@@ -380,10 +373,17 @@ export default function ExtractedProductsPage() {
                 }
 
                 // Check for existing variants to avoid duplicates
-                const { data: existingVariants, error: existingVariantsError } = await supabase
-                  .from('product_variants')
-                  .select('variant_product_id, variant_type, variant_value')
-                  .eq('product_id', baseProductId);
+                // Through the server route: the browser never holds the service-role key.
+                let existingVariants: any[] = [];
+                let existingVariantsError: any = null;
+                try {
+                  const res = await fetch(`/api/admin/products/${encodeURIComponent(baseProductId)}/variants`);
+                  const body = await res.json().catch(() => ({}));
+                  if (!res.ok) existingVariantsError = body?.error || res.status;
+                  else existingVariants = Array.isArray(body?.data) ? body.data : [];
+                } catch (e) {
+                  existingVariantsError = e;
+                }
 
                 if (existingVariantsError) {
                   console.warn('Error checking existing variants:', existingVariantsError);
@@ -465,10 +465,19 @@ export default function ExtractedProductsPage() {
                   console.log(`📝 Attempting to insert ${variantsToCreate.length} variant entries into product_variants table...`);
                   console.log('Variant entries to create:', JSON.stringify(variantsToCreate, null, 2));
 
-                  const { data: insertedVariants, error: variantError } = await supabase
-                    .from('product_variants')
-                    .insert(variantsToCreate)
-                    .select();
+                  // Through the server route: the browser never holds the service-role key.
+                  const postVariants = async (rows: any[]) => {
+                    const res = await fetch('/api/admin/products/variants', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ variants: rows }),
+                    });
+                    const body = await res.json().catch(() => ({}));
+                    return res.ok
+                      ? { data: body?.data as any[] | null, error: null as any }
+                      : { data: null, error: { message: body?.error || `HTTP ${res.status}`, code: body?.code } };
+                  };
+                  const { data: insertedVariants, error: variantError } = await postVariants(variantsToCreate);
 
                   if (variantError) {
                     console.error('❌ Error creating product_variants entries:', variantError);
@@ -484,10 +493,7 @@ export default function ExtractedProductsPage() {
                         return rest;
                       });
 
-                      const { data: retryInserted, error: retryError } = await supabase
-                        .from('product_variants')
-                        .insert(variantsWithoutProductId)
-                        .select();
+                      const { data: retryInserted, error: retryError } = await postVariants(variantsWithoutProductId);
 
                       if (retryError) {
                         console.error('❌ Retry also failed:', retryError);
@@ -597,12 +603,8 @@ export default function ExtractedProductsPage() {
 
           // Update the matched product to have this variant_group_id
           try {
-            const { getAdminSupabaseClient } = await import('@/lib/supabase-admin');
-            const supabase = getAdminSupabaseClient();
-            await supabase
-              .from('products')
-              .update({ variant_group_id: variantGroupIdToUse })
-              .eq('id', matchedProduct.id);
+            // Server route (service role stays on the server, never in the browser bundle).
+            await adminQueries.updateProduct(matchedProduct.id, { variant_group_id: variantGroupIdToUse });
             console.log(`✅ Created variant group ${variantGroupIdToUse} and linked "${matchedProduct.name}"`);
           } catch (error) {
             console.error('Error linking matched product to variant group:', error);

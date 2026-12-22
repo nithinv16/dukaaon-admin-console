@@ -14,6 +14,12 @@ applications:
             - '[ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] && echo "NEXT_PUBLIC_SUPABASE_ANON_KEY: SET" || echo "NEXT_PUBLIC_SUPABASE_ANON_KEY: MISSING"'
             - '[ -n "$SUPABASE_SERVICE_ROLE_KEY" ] && echo "SUPABASE_SERVICE_ROLE_KEY: SET" || echo "SUPABASE_SERVICE_ROLE_KEY: MISSING"'
             - npm ci
+            # Server-only secrets reach the API routes through .env.production (Amplify SSR
+            # does not pass console variables to the runtime otherwise). They are NOT listed
+            # in next.config.js env, which would put them in the public browser bundle.
+            - env | grep -E '^(SUPABASE_SERVICE_ROLE_KEY|ADMIN_SESSION_SECRET|AUTHKEY_API_KEY|AUTHKEY_SENDER_ID|AZURE_API_KEY|AZURE_REGION)=' >> .env.production || true
+            - echo "server variables copied into .env.production:" $(grep -oE '^[A-Z_]+' .env.production | tr '\n' ' ')
+            - '[ -n "$ADMIN_SESSION_SECRET" ] && echo "ADMIN_SESSION_SECRET: SET" || echo "ADMIN_SESSION_SECRET: MISSING (admin login will be refused)"'
         build:
           commands:
             - echo "Building Next.js app..."
