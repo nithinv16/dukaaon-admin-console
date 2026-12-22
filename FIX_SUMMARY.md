@@ -52,7 +52,7 @@ I've diagnosed and prepared a complete fix for your deployment issue. The root c
 5. Click **Add variable**
 6. Add:
    - **Name**: `SUPABASE_SERVICE_ROLE_KEY`
-   - **Value**: `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhjcHpubmtwamd5cnBidnBudml0Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTczODYxNzcyOCwiZXhwIjoyMDU0MTkzNzI4fQ.K7dIETwKeQX9XooR4mR6ZSSSag8Ef7Mbs2UCsJxKMVA`
+   - **Value**: `<redacted: set in Amplify, never commit keys>`
 7. Click **Save**
 
 ### Step 2: Commit and Push These Changes (2 minutes)

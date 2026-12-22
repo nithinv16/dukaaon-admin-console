@@ -37,7 +37,7 @@ The `SUPABASE_SERVICE_ROLE_KEY` environment variable was not properly configured
 1. **Add Environment Variable in AWS Amplify Console:**
    ```
    Variable: SUPABASE_SERVICE_ROLE_KEY
-   Value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhjcHpubmtwamd5cnBidnBudml0Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTczODYxNzcyOCwiZXhwIjoyMDU0MTkzNzI4fQ.K7dIETwKeQX9XooR4mR6ZSSSag8Ef7Mbs2UCsJxKMVA
+   Value: <redacted: set in Amplify, never commit keys>
    ```
 
 2. **Redeploy the Application:**
